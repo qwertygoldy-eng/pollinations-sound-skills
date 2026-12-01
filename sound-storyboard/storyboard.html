@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sound Storyboard — illustrated narrated stories on Pollinations</title>
+<script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
+<style>
+  body{background:#0e0e12;color:#e8e8ee;font-family:system-ui,sans-serif;max-width:860px;margin:0 auto;padding:1.2rem}
+  h1{font-size:1.4rem} h1 span{color:#9cf}
+  .hint{color:#8b8b95;font-size:.9rem}
+  polli-connect{display:block;margin:1rem 0}
+  textarea{width:100%;min-height:70px;background:#1a1a22;color:#eee;border:1px solid #333;border-radius:8px;padding:.6rem;font:inherit}
+  button{background:#4a7dff;color:#fff;border:0;border-radius:8px;padding:.6rem 1.2rem;font:inherit;cursor:pointer;margin-top:.5rem}
+  button:disabled{opacity:.5}
+  .panel{margin:1.6rem 0;border-radius:12px;background:#17171e;padding:.8rem}
+  .panel img{width:100%;border-radius:8px;display:block}
+  .panel audio{width:100%;margin-top:.6rem}
+  .st{color:#8fd08f;font-size:.85rem;margin:.4rem 0}
+  .badge{margin-top:2rem;display:block}
+</style>
+</head>
+<body>
+<h1>Sound <span>Storyboard</span></h1>
+<p class="hint">Describe a story — get a narrated, illustrated storyboard. Art by Flux, voice by OpenAI TTS, writing by GPT — all through Pollinations. Sign in below to spend from your own balance (no keys pasted anywhere).</p>
+
+<polli-connect></polli-connect>
+
+<textarea id="topic" placeholder="A lighthouse keeper's last night before the storm..."></textarea>
+<button id="go">Generate storyboard</button>
+<div id="out"></div>
+
+<a class="badge" href="https://pollinations.ai/?ref=badge">
+  <img src="https://raw.githubusercontent.com/pollinations/pollinations/main/packages/ui/src/brand/badge-made-with.svg" alt="Made with pollinations.ai">
+</a>
+
+<script>
+const $ = s => document.querySelector(s);
+const pc = document.querySelector('polli-connect');
+
+async function api(path, opts={}) {
+  const key = pc && pc.apiKey ? '?key=' + encodeURIComponent(pc.apiKey) : '';
+  const r = await fetch('https://gen.pollinations.ai' + path + key, opts);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r;
+}
+
+async function writeStoryboard(topic) {
+  const sys = 'You are a storyboard writer. Output ONLY JSON array of 4 scenes: [{"image_prompt":"...","narration":"..."}]. Image prompts: concrete visual scene, painting style. Narration: under 30 words each.';
+  const r = await api('/v1/chat/completions', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({model:'openai/gpt-5.4-nano', max_tokens:600,
+      messages:[{role:'system',content:sys},{role:'user',content:topic}]})});
+  const d = await r.json();
+  const txt = d.choices[0].message.content.replace(/```json|```/g,'').trim();
+  return JSON.parse(txt.slice(txt.indexOf('['), txt.lastIndexOf(']')+1));
+}
+
+function setStatus(i, s) {
+  const el = $('#st'+i); if (el) el.textContent = s;
+}
+
+async function run() {
+  const topic = $('#topic').value.trim();
+  if (!topic) return;
+  $('#go').disabled = true; $('#out').innerHTML = '';
+  try {
+    const scenes = await writeStoryboard(topic);
+    const out = $('#out');
+    scenes.forEach((s, i) => {
+      out.insertAdjacentHTML('beforeend',
+        `<div class="panel"><h2>Scene ${i+1}</h2><img id="img${i}"><div class="st" id="st${i}">generating…</div><audio controls id="aud${i}"></audio></div>`);
+    });
+    await Promise.all(scenes.map(async (s, i) => {
+      const ip = encodeURIComponent(s.image_prompt);
+      const seed = Math.floor(Math.random()*1e9);
+      const img = await api(`/image/${ip}?model=black-forest-labs/flux.1-schnell&width=1024&height=576&nologo=true&seed=${seed}`);
+      const blob = URL.createObjectURL(await img.blob());
+      $('img'+i).src = blob;
+      setStatus(i, 'image ready, recording voice…');
+      const au = await api(`/audio/${encodeURIComponent(s.narration)}?model=openai/tts-1`);
+      $('aud'+i).src = URL.createObjectURL(await au.blob());
+      setStatus(i, 'ready ✓');
+    }));
+  } catch(e) {
+    $('#out').innerHTML = '<p style="color:#f88">Error: ' + e.message + '</p>';
+  }
+  $('#go').disabled = false;
+}
+$('#go').onclick = run;
+</script>
+</body>
+</html>
